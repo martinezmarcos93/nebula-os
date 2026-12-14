@@ -605,7 +605,7 @@ Nebula 1.0 requiere como mínimo:
 - [~] Cerrar.
 - [~] Alt+Tab (delegado al comportamiento nativo de GNOME).
 - [x] Workspaces (un botón por escritorio en la barra de Nebula; separan ventanas, los iconos de DING son los mismos en todos).
-- [~] Multi-monitor (2026-12-14: lanzador en la pantalla de su sidebar, cada barra lista las ventanas de su monitor, barra reducida en el secundario; `tools/test-multimonitor.sh`. Falta: validar en las dos pantallas reales e iconos del escritorio en el secundario).
+- [~] Multi-monitor (2026-12-14: lanzador en la pantalla de su sidebar, cada barra lista las ventanas de su monitor, barra reducida en el secundario; `tools/test-multimonitor.sh`. Iconos propios en el secundario, reglas por app y aviso de Claude. Falta: validar en las dos pantallas reales).
 - [~] Múltiples ventanas por aplicación.
 
 ### Escritorio

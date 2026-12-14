@@ -13,6 +13,8 @@ on:
       - tools/test-state-persistence.mjs
       - tools/test-window-list.mjs
       - tools/test-multimonitor.sh
+      - tools/test-placement-rules.mjs
+      - tools/test-claude-sessions.mjs
       - dotfiles/nebula/**
       - bin/nebula-categories
       - .github/workflows/extension.yml
@@ -25,6 +27,8 @@ on:
       - tools/test-state-persistence.mjs
       - tools/test-window-list.mjs
       - tools/test-multimonitor.sh
+      - tools/test-placement-rules.mjs
+      - tools/test-claude-sessions.mjs
       - dotfiles/nebula/**
       - bin/nebula-categories
       - .github/workflows/extension.yml
@@ -59,6 +63,11 @@ jobs:
 
       - name: tools/test-window-list.mjs (BUG-42, lista de ventanas de la barra)
         run: gjs -m tools/test-window-list.mjs
+
+      - name: Reglas de ventanas y aviso de Claude (logica pura)
+        run: |
+          gjs -m tools/test-placement-rules.mjs
+          gjs -m tools/test-claude-sessions.mjs
 
       - name: tools/test-sidebar-core.sh (Producto 1)
         run: bash tools/test-sidebar-core.sh

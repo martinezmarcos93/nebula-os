@@ -415,6 +415,12 @@
     color: #ffffff;
 }
 
+/* Claude termino o espera respuesta en esa terminal (claude-attention.js). */
+.nebula-window-btn-attention {
+    background-color: rgba(245, 158, 11, 0.85);
+    color: #14141f;
+}
+
 .nebula-window-btn-minimized {
     color: #6b7280;
 }

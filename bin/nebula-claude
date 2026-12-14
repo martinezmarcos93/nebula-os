@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# nebula-claude - Abre una terminal en una carpeta y arranca Claude Code.
+#
+#   nebula-claude [CARPETA]     sin CARPETA usa la actual; con un archivo, la suya
+#
+# Al salir de Claude la terminal queda abierta en esa carpeta. Lo usan los
+# iconos del escritorio de Nebula ("Abrir Claude acá") y el menú de Archivos.
+set -uo pipefail
+
+if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
+    sed -n '2,7p' "$0"
+    exit 0
+fi
+
+avisar() {
+    echo "nebula-claude: $1" >&2
+    command -v notify-send >/dev/null 2>&1 && notify-send -u critical "Claude" "$1"
+    exit 1
+}
+
+dir="${1:-$PWD}"
+[[ -f "$dir" ]] && dir="$(dirname "$dir")"
+[[ -d "$dir" ]] || avisar "No encuentro la carpeta $dir (¿el disco está montado?)"
+dir="$(realpath "$dir")"
+
+claude="$(command -v claude || true)"
+[[ -z "$claude" && -x "$HOME/.local/bin/claude" ]] && claude="$HOME/.local/bin/claude"
+[[ -n "$claude" ]] || avisar "Claude Code no está instalado"
+command -v gnome-terminal >/dev/null 2>&1 || avisar "Falta gnome-terminal"
+
+# shellcheck disable=SC2016  # $1 lo expande el bash de la terminal
+exec gnome-terminal --window --working-directory="$dir" -- \
+    bash -ic '"$1"; exec bash' nebula-claude "$claude"

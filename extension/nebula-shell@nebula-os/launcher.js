@@ -28,7 +28,7 @@ import {flatApps, filterApps, hiddenApps, createDesktopShortcut} from './model.j
 import {runWithConfirmation} from './system-actions.js';
 import {debug} from './debug.js';
 import {isFavorite, toggleFavorite, setHidden, setCategoryOverride, categoryOverride, isTaskbarPinned, toggleTaskbarPinned, displayName, setDisplayName, moveApp, moveAppTo} from './state.js';
-import {buildModel, launchEntry} from './model.js';
+import {buildModel, launchEntry, openUri} from './model.js';
 import {searchFiles} from './file-search.js';
 
 const PANEL_WIDTH = 380;
@@ -490,13 +490,8 @@ export class NebulaLauncher {
     }
 
     _openUri(uri) {
-        if (!uri)
-            return;
-        try {
-            Gio.AppInfo.launch_default_for_uri(uri, global.create_app_launch_context(0, -1));
-        } catch (e) {
-            console.error(`Nebula Shell: no se pudo abrir ${uri}: ${e}`);
-        }
+        if (uri)
+            openUri(uri);
     }
 
     _openHiddenAppsMenu(source) {

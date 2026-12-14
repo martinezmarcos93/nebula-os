@@ -20,6 +20,8 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Shell from 'gi://Shell';
 
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import {noteLaunch} from './placement.js';
 import {bringToActiveWorkspace} from './window-manager.js';
 
 import {isHidden, categoryOverride, favoriteExecutions, recentExecutions, recordRecent, hiddenExecutions, displayName, taskbarPinnedExecutions, appOrder} from './state.js';
@@ -76,6 +78,14 @@ function flatpakAppId(exec) {
     return id ?? null;
 }
 
+/** Ruta de un comando, buscando tambien en ~/.local/bin (el PATH del Shell
+ * puede no incluirlo), o null. */
+export function findProgram(name) {
+    const local = GLib.build_filenamev([GLib.get_home_dir(), '.local', 'bin', name]);
+    return GLib.find_program_in_path(name) ??
+        (GLib.file_test(local, GLib.FileTest.IS_EXECUTABLE) ? local : null);
+}
+
 /** ¿El binario del `exec` esta en el PATH? */
 export function isInstalled(exec) {
     // Flatpak: "flatpak run <id>" no deja binario en el PATH -- find_program_in_path
@@ -127,11 +137,22 @@ export function launch(exec, newWindow = false) {
         argv = String(exec).trim().split(/\s+/);
     }
 
+    const here = noteLaunch();
+    const multi = Main.layoutManager.monitors.length > 1;
+    if (multi && argv.length === 3 && argv[0] === 'gio' && argv[1] === 'open' && openUri(argv[2])) {
+        recordRecent(exec);
+        return 'appinfo';
+    }
+
     const flatId = flatpakAppId(exec);
     const desktopId = flatId
         ? `${flatId}.desktop`
         : (argv.length === 1 ? execInfoMap().get(firstToken(exec))?.id : null);
     let app = desktopId ? appSystem.lookup_app(desktopId) : null;
+    // Archivos abierto solo en la otra pantalla: aca se abre una ventana nueva.
+    if (multi && app?.get_app_info()?.get_categories()?.split(';').includes('FileManager') &&
+        app.get_n_windows() > 0 && !app.get_windows().some(w => w.get_monitor() === here))
+        newWindow = true;
     // Pidieron ventana nueva y la app ya tiene una pero no sabe abrir otra:
     // se lanza otra instancia (AppInfo) en vez de activar la existente.
     if (app && newWindow && app.get_n_windows() > 0 && !app.can_open_new_window())
@@ -423,8 +444,18 @@ export function mountedLocations(monitor = Gio.VolumeMonitor.get()) {
 }
 
 /** Abre una URI con su aplicacion predeterminada (Archivos para carpetas). */
-function openUri(uri) {
+export function openUri(uri) {
+    noteLaunch();
     try {
+        // Con una ventana ya abierta, Archivos agrega la carpeta como pestaña
+        // ahi, aunque este en la otra pantalla: se pide una ventana propia.
+        if (Main.layoutManager.monitors.length > 1 &&
+            Gio.AppInfo.get_default_for_type('inode/directory', false)?.get_id() === 'org.gnome.Nautilus.desktop' &&
+            Gio.File.new_for_uri(uri).query_file_type(Gio.FileQueryInfoFlags.NONE, null) === Gio.FileType.DIRECTORY) {
+            Gio.AppInfo.create_from_commandline(`nautilus --new-window ${GLib.shell_quote(uri)}`,
+                null, Gio.AppInfoCreateFlags.NONE).launch([], global.create_app_launch_context(0, -1));
+            return true;
+        }
         Gio.AppInfo.launch_default_for_uri(uri, global.create_app_launch_context(0, -1));
         return true;
     } catch (e) {

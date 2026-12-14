@@ -13,7 +13,9 @@
 // escritorio; soltado sobre el boton de otro escritorio en la barra de
 // Nebula, el archivo pasa a la carpeta de ese escritorio.
 //
-// Solo el monitor primario. GNOME Shell 46.
+// Con dos pantallas hay otra instancia para la secundaria, que no cambia de
+// escritorio: un conjunto fijo en ~/.local/share/nebula/escritorios/lateral.
+// Los iconos se arrastran de una a otra. GNOME Shell 46.
 
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
@@ -27,6 +29,8 @@ import * as BoxPointer from 'resource:///org/gnome/shell/ui/boxpointer.js';
 import * as ModalDialog from 'resource:///org/gnome/shell/ui/modalDialog.js';
 
 import {armDrag, createDragGhost} from './pointer-drag.js';
+import {openUri, findProgram} from './model.js';
+import {noteLaunch} from './placement.js';
 import {desktopIconCells, setDesktopIconCell, clearDesktopIconCell} from './state.js';
 import {
     assignCells, rectsIntersect, rangeBetween, placeGroup, neighborInDirection,
@@ -55,21 +59,51 @@ const HOME_KEY = '/personal';
 const CLIP_MIME = 'x-special/gnome-copied-files';   // el que usan Archivos y DING
 const ATTRS = 'standard::name,standard::display-name,standard::icon,standard::is-hidden,standard::content-type,thumbnail::path';
 
+// "Escritorio" de la pantalla secundaria, en el lugar del indice.
+const SIDE = 'lateral';
+
+const workspaceName = ws => ws === SIDE ? 'el otro monitor' : `el escritorio ${ws + 1}`;
+
+/** Destino real de un enlace a una carpeta: sin esto Archivos y la terminal
+ * muestran la ruta interna del enlace y "subir" lleva a un lugar inesperado. */
+function realFile(file) {
+    for (let i = 0; i < 8; i++) {
+        let target = null;
+        try {
+            target = file.query_info('standard::symlink-target', Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS, null)
+                .get_symlink_target();
+        } catch (_e) {
+            // no existe o no es local: se usa tal cual
+        }
+        if (!target)
+            break;
+        file = file.get_parent().resolve_relative_path(target);
+    }
+    return file;
+}
+
 /** Carpeta de un escritorio (0 = Escritorio del usuario). La crea si falta. */
 export function workspaceFolder(index) {
     if (index === 0) {
         return GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DESKTOP) ??
             GLib.build_filenamev([GLib.get_home_dir(), 'Desktop']);
     }
-    const path = GLib.build_filenamev([GLib.get_user_data_dir(), 'nebula', 'escritorios', String(index + 1)]);
+    const path = GLib.build_filenamev([GLib.get_user_data_dir(), 'nebula', 'escritorios',
+        index === SIDE ? SIDE : String(index + 1)]);
     GLib.mkdir_with_parents(path, 0o755);
     return path;
 }
 
 export class NebulaDesktopIcons {
-    /** @param {function(): Array} getBars  barras de Nebula (para soltar sobre sus botones de escritorio) */
-    constructor(getBars = () => []) {
+    /**
+     * @param {function(): Array} getBars  barras de Nebula (para soltar sobre sus botones de escritorio)
+     * @param {function(): Array} getLayers  todas las capas de iconos (para soltar en la otra pantalla)
+     * @param {number|null} sideMonitor  monitor secundario, o null para la capa del primario
+     */
+    constructor(getBars = () => [], getLayers = () => [this], sideMonitor = null) {
         this._getBars = getBars;
+        this._getLayers = getLayers;
+        this._sideMonitor = sideMonitor;
         this._signalIds = [];
         this._timeoutIds = new Set();
         // Cancela un pegado en curso si la extension se apaga.
@@ -87,7 +121,7 @@ export class NebulaDesktopIcons {
         this._dialog = null;           // dialogo abierto (renombrar / carpeta nueva)
         this._drag = null;
         this._lastPress = null;        // {name, time, x, y} del ultimo clic izquierdo (doble clic)
-        this._workspace = global.workspace_manager.get_active_workspace_index();
+        this._workspace = this._activeSet();
 
         this._layer = new St.Widget({reactive: false, clip_to_allocation: true});
         this._content = new St.Widget({reactive: false});
@@ -117,8 +151,13 @@ export class NebulaDesktopIcons {
         this._refresh(false);
     }
 
+    /** El conjunto de iconos que toca mostrar: indice de escritorio, o SIDE. */
+    _activeSet() {
+        return this._sideMonitor === null ? global.workspace_manager.get_active_workspace_index() : SIDE;
+    }
+
     _syncWorkspace() {
-        const active = global.workspace_manager.get_active_workspace_index();
+        const active = this._activeSet();
         if (active === this._workspace)
             return;
         this._workspace = active;
@@ -133,8 +172,16 @@ export class NebulaDesktopIcons {
 
     _area() {
         const lm = Main.layoutManager;
-        const idx = lm.primaryIndex ?? 0;
-        return lm.getWorkAreaForMonitor?.(idx) ?? lm.primaryMonitor;
+        const idx = this._sideMonitor ?? lm.primaryIndex ?? 0;
+        // Un monitor recien desconectado ya no esta: la capa se rehace enseguida.
+        return lm.monitors[idx] ? lm.getWorkAreaForMonitor(idx) : null;
+    }
+
+    /** El punto (x, y) de la pantalla cae en el monitor de esta capa. */
+    contains(x, y) {
+        const lm = Main.layoutManager;
+        const m = lm.monitors[this._sideMonitor ?? lm.primaryIndex];
+        return !!m && x >= m.x && x < m.x + m.width && y >= m.y && y < m.y + m.height;
     }
 
     _place() {
@@ -191,7 +238,7 @@ export class NebulaDesktopIcons {
             en.close(null);
         } catch (e) {
             if (!(e instanceof Gio.IOErrorEnum) || e.code !== Gio.IOErrorEnum.NOT_FOUND)
-                console.error(`Nebula Shell: no se pudo leer el escritorio ${this._workspace + 1}: ${e}`);
+                console.error(`Nebula Shell: no se pudo leer ${workspaceName(this._workspace)}: ${e}`);
         }
         items.sort((a, b) => a.label.localeCompare(b.label, 'es'));
         // Icono virtual (no es un archivo del escritorio): aparece igual en todos
@@ -380,6 +427,13 @@ export class NebulaDesktopIcons {
         }
         if (Main.overview.visible || Main.modalCount > 0 || Main.sessionMode.isLocked)
             return Clutter.EVENT_PROPAGATE;
+        // Cada capa atiende su pantalla; el clic en la otra le quita el teclado.
+        if (!this.contains(...ev.get_coords())) {
+            this._deskFocus = false;
+            this._setSelection([], null);
+            this._closeMenu();
+            return Clutter.EVENT_PROPAGATE;
+        }
         // En 'captured-event' el origen de un clic de puntero llega vacio (null)
         // siempre, caiga donde caiga: hay que preguntar que hay bajo el puntero.
         const [px, py] = ev.get_coords();
@@ -458,11 +512,13 @@ export class NebulaDesktopIcons {
             if (item.name.endsWith('.desktop')) {
                 const app = Gio.DesktopAppInfo.new_from_filename(path);
                 if (app) {
+                    noteLaunch();
                     app.launch([], global.create_app_launch_context(0, -1));
                     return;
                 }
             }
-            Gio.AppInfo.launch_default_for_uri(item.file.get_uri(), global.create_app_launch_context(0, -1));
+            if (!openUri(realFile(item.file).get_uri()))
+                this._notifyError(`No se pudo abrir ${item.name}`, 'No hay una aplicación que lo abra, o ya no existe.');
         } catch (e) {
             this._notifyError(`No se pudo abrir ${item.name}`, e.message ?? e);
         }
@@ -502,8 +558,13 @@ export class NebulaDesktopIcons {
                     return;
                 }
                 const target = this._workspaceAt(x, y);
+                const layer = this._getLayers().find(l => l.contains(x, y)) ?? this;
                 // Fuera del dispatch del evento: reconstruir destruye los actores.
-                this._addIdle(() => this._dropGroup(group, item, originWs, originCells, target, x, y));
+                this._addIdle(() => {
+                    layer._dropGroup(group, item, originWs, originCells, target, x, y);
+                    if (layer !== this)
+                        this._refresh(false);
+                });
             },
         });
     }
@@ -519,7 +580,8 @@ export class NebulaDesktopIcons {
 
     _onDragMove(x, y) {
         const mon = Main.layoutManager.primaryMonitor;
-        const inside = mon && y >= mon.y && y < mon.y + mon.height;
+        // Solo en su pantalla: mas alla del borde puede estar la otra.
+        const inside = this._sideMonitor === null && mon && this.contains(x, y);
         const side = !inside ? 0
             : x >= mon.x + mon.width - EDGE_PX ? 1
                 : x <= mon.x + EDGE_PX ? -1 : 0;
@@ -646,7 +708,7 @@ export class NebulaDesktopIcons {
             item.file.move(Gio.File.new_for_path(destPath), Gio.FileCopyFlags.NONE, null, null);
             return GLib.path_get_basename(destPath);
         } catch (e) {
-            this._notifyError(`No se pudo mover ${item.name} al escritorio ${workspace + 1}`, e.message ?? e);
+            this._notifyError(`No se pudo mover ${item.name} a ${workspaceName(workspace)}`, e.message ?? e);
             return null;
         }
     }
@@ -704,10 +766,16 @@ export class NebulaDesktopIcons {
                 const term = new PopupMenu.PopupMenuItem('Abrir en una terminal');
                 term.connect('activate', () => this._openTerminal(only));
                 menu.addMenuItem(term);
+                const helper = findProgram('nebula-claude');
+                if (helper && findProgram('claude')) {
+                    const claude = new PopupMenu.PopupMenuItem('Abrir Claude acá');
+                    claude.connect('activate', () => this._openClaude(helper, only));
+                    menu.addMenuItem(claude);
+                }
             }
             const path = new PopupMenu.PopupMenuItem('Copiar ruta');
             path.connect('activate', () => St.Clipboard.get_default().set_text(
-                St.ClipboardType.CLIPBOARD, only.file.get_path() ?? only.file.get_uri()));
+                St.ClipboardType.CLIPBOARD, realFile(only.file).get_path() ?? only.file.get_uri()));
             menu.addMenuItem(path);
         }
 
@@ -732,6 +800,14 @@ export class NebulaDesktopIcons {
                 const entry = new PopupMenu.PopupMenuItem(`Escritorio ${i + 1}`);
                 entry.connect('activate', () => this._addIdle(() => {
                     real.forEach(t => this.sendToWorkspace(t, i));
+                    this._refresh(false);
+                }));
+                moveMenu.menu.addMenuItem(entry);
+            }
+            if (this._workspace !== SIDE && this._getLayers().length > 1) {
+                const entry = new PopupMenu.PopupMenuItem('El otro monitor');
+                entry.connect('activate', () => this._addIdle(() => {
+                    real.forEach(t => this.sendToWorkspace(t, SIDE));
                     this._refresh(false);
                 }));
                 moveMenu.menu.addMenuItem(entry);
@@ -769,7 +845,7 @@ export class NebulaDesktopIcons {
 
     /** Terminal en esa carpeta: gnome-terminal si esta, si no la del sistema. */
     _openTerminal(item) {
-        const dir = item.file.get_path();
+        const dir = realFile(item.file).get_path();
         if (!dir)
             return;
         try {
@@ -781,6 +857,14 @@ export class NebulaDesktopIcons {
                 launcher.spawnv(['x-terminal-emulator']);
         } catch (e) {
             this._notifyError('No se pudo abrir una terminal', `${dir}: ${e.message ?? e}`);
+        }
+    }
+
+    _openClaude(helper, item) {
+        try {
+            Gio.Subprocess.new([helper, realFile(item.file).get_path()], Gio.SubprocessFlags.NONE);
+        } catch (e) {
+            this._notifyError('No se pudo abrir Claude', e.message ?? e);
         }
     }
 
@@ -881,13 +965,32 @@ export class NebulaDesktopIcons {
             St.ClipboardType.CLIPBOARD, CLIP_MIME, new GLib.Bytes(new TextEncoder().encode(text)));
     }
 
+    /** Deja aca un acceso (enlace) a lo copiado, sin duplicar ni mover nada. */
+    _pasteLinks(uris) {
+        for (const uri of uris) {
+            const file = realFile(Gio.File.new_for_uri(uri));
+            const name = file.get_basename();
+            try {
+                if (!file.get_path())
+                    throw new Error('solo se puede con archivos y carpetas de este equipo');
+                Gio.File.new_for_path(uniqueDestination(this._folderPath(), name))
+                    .make_symbolic_link(file.get_path(), null);
+            } catch (e) {
+                this._notifyError(`No se pudo crear el acceso a ${name}`, e.message ?? e);
+            }
+        }
+    }
+
     /** Trae al escritorio actual lo que haya en el portapapeles (copiado o cortado en Archivos o aqui). */
-    _paste() {
+    _paste(asLinks = false) {
         St.Clipboard.get_default().get_content(St.ClipboardType.CLIPBOARD, CLIP_MIME, (_c, bytes) => {
             if (this._destroyed || !bytes)
                 return;
             const [mode, ...uris] = new TextDecoder().decode(bytes.get_data()).split('\n').filter(l => l.trim());
-            this._pasteUris(mode, uris);
+            if (asLinks)
+                this._pasteLinks(uris);
+            else
+                this._pasteUris(mode, uris);
         });
     }
 
@@ -995,6 +1098,7 @@ export class NebulaDesktopIcons {
         };
         add('Carpeta nueva', () => this._newFolderDialog());
         add('Pegar', () => this._paste());
+        add('Pegar como acceso directo', () => this._paste(true));
         add('Seleccionar todo', () => this._setSelection(this._items.map(i => i.name), this._anchor));
         menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
         const control = panel => () => GLib.spawn_command_line_async(`gnome-control-center ${panel}`);
@@ -1022,7 +1126,7 @@ export class NebulaDesktopIcons {
                 .monitor_directory(Gio.FileMonitorFlags.WATCH_MOVES, null);
             this._monitorWatchId = this._monitorWatch.connect('changed', () => this._scheduleRefresh());
         } catch (e) {
-            console.error(`Nebula Shell: no se pudo observar el escritorio ${this._workspace + 1}: ${e}`);
+            console.error(`Nebula Shell: no se pudo observar ${workspaceName(this._workspace)}: ${e}`);
         }
     }
 

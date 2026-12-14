@@ -34,6 +34,7 @@ import {
     toggleMaximizeWindow,
     closeWindow,
     moveWindowToWorkspace,
+    moveToNextMonitor,
 } from './window-manager.js';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
@@ -55,7 +56,7 @@ const MPRIS_PLAYER_IFACE = 'org.mpris.MediaPlayer2.Player';
 const PANEL_MENU_REOPEN_GRACE_US = 300 * 1000;
 
 export class NebulaBottomBar {
-    constructor(monitorIndex = 0, extensionPath = null, atTop = false, settings = null, primary = true) {
+    constructor(monitorIndex = 0, extensionPath = null, atTop = false, settings = null, primary = true, attention = null) {
         this._settings = settings;
         this._meters = null;
         this._metersLogo = null;
@@ -63,6 +64,7 @@ export class NebulaBottomBar {
         this._metersClosedAt = 0;
         this._monitorIndex = monitorIndex;
         this._primary = primary;
+        this._attention = attention;   // ClaudeAttention, o null si esta apagado
         this._atTop = atTop;
         this._extensionPath = extensionPath;
         this._signalIds = [];
@@ -89,6 +91,7 @@ export class NebulaBottomBar {
         }
         this._syncWindows();
         this._windowTracker = new WindowTracker(() => this._syncWindows());
+        this._unwatchClaude = attention?.subscribe(() => this._syncWindows());
         this._startClock();
         this._connect(Main.layoutManager, 'monitors-changed', () => this._place());
         if (!primary)
@@ -450,9 +453,10 @@ export class NebulaBottomBar {
         for (const window of plan.add)
             this._windowItems.set(window, this._createWindowButton(window));
 
+        const flagged = this._attention?.flagged();
         plan.order.forEach((window, index) => {
             const item = this._windowItems.get(window);
-            this._updateWindowButton(window, item);
+            this._updateWindowButton(window, item, flagged?.has(window));
             if (this._windowBox.get_child_at_index(index) !== item.button)
                 this._windowBox.set_child_at_index(item.button, index);
         });
@@ -487,6 +491,7 @@ export class NebulaBottomBar {
                 this._suppressWindowClick = false;
                 return;
             }
+            this._attention?.dismiss(window);
             toggleTaskWindow(window);
         });
         button.connect('button-press-event', (_actor, event) => {
@@ -505,7 +510,7 @@ export class NebulaBottomBar {
     }
 
     /** Refresca lo que puede cambiar sin rehacer el boton. */
-    _updateWindowButton(window, {button, icon, label}) {
+    _updateWindowButton(window, {button, icon, label}, attention = false) {
         const text = windowLabel(window);
         if (label.text !== text)
             label.text = text;
@@ -520,6 +525,7 @@ export class NebulaBottomBar {
         };
         setClass('nebula-window-btn-minimized', !!window.minimized);
         setClass('nebula-window-btn-active', !!window.has_focus?.());
+        setClass('nebula-window-btn-attention', !!attention);
     }
 
     // Arrastrar una ventana de la barra hasta el boton de otro escritorio la
@@ -577,6 +583,11 @@ export class NebulaBottomBar {
         });
         menu.addMenuItem(minItem);
 
+        if (Main.layoutManager.monitors.length > 1) {
+            const monitorItem = new PopupMenu.PopupMenuItem('Mover al otro monitor');
+            monitorItem.connect('activate', () => moveToNextMonitor(window));
+            menu.addMenuItem(monitorItem);
+        }
         if (this._primary)
             menu.addMenuItem(this._workspaceMenuItem(window));
 
@@ -773,6 +784,8 @@ export class NebulaBottomBar {
         this._windowItems?.clear();
         this._unwatchPinned?.();
         this._unwatchPinned = null;
+        this._unwatchClaude?.();
+        this._unwatchClaude = null;
         if (this._windowMenu) {
             this._windowMenu.destroy();
             this._windowMenu = null;

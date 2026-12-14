@@ -13,6 +13,7 @@ import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import {isAtHome} from './placement.js';
 
 const WINDOW_TYPES = new Set([
     Meta.WindowType.NORMAL,
@@ -74,12 +75,24 @@ export function windowIcon(window) {
  * Trae la ventana al escritorio activo si esta en otro. Regla de producto:
  * pedir una ventana desde Nebula la trae adonde esta el usuario; nunca lo
  * lleva a el a otro escritorio. Para ir a otro escritorio estan los botones
- * numerados de la barra.
+ * numerados de la barra. Excepcion: una app con escritorio asignado
+ * (app-workspaces) no se saca de su lugar; ahi si se va a buscarla.
  */
 export function bringToActiveWorkspace(window) {
     const active = global.workspace_manager.get_active_workspace();
-    if (window?.located_on_workspace && !window.located_on_workspace(active))
+    if (!window?.located_on_workspace || window.located_on_workspace(active))
+        return;
+    if (isAtHome(window))
+        window.get_workspace().activate(global.get_current_time());
+    else
         window.change_workspace(active);
+}
+
+/** Pasa la ventana al monitor siguiente (con dos pantallas, a la otra). */
+export function moveToNextMonitor(window) {
+    const count = Main.layoutManager.monitors.length;
+    if (window && count > 1)
+        window.move_to_monitor((window.get_monitor() + 1) % count);
 }
 
 /** Activa una ventana, trayendola al escritorio activo si hace falta. */
