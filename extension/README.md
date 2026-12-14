@@ -282,7 +282,10 @@ Aspecto y convivencia con GNOME:
 - [ ] teclado: clic en un icono y Supr lo manda a la papelera, F2 lo renombra, flechas y Ctrl+A cambian la seleccion, Ctrl+C/Ctrl+V copia entre escritorios, y con una ventana con foco nada de esto la molesta; clic derecho en el fondo abre el menu con Carpeta nueva;
 - [ ] la Carpeta personal aparece en los 4 escritorios, abre `$HOME` con doble clic, su clic derecho solo ofrece Abrir y arrastrarla al botón de otro escritorio la deja en su lugar;
 - [ ] arrastrar una app del lanzador para reordenarla, y "Mover a categoría" con el panel al costado (probado en el Shell headless, falta a mano real);
-- [ ] multi-monitor: enchufar/desenchufar una segunda pantalla y pantalla completa
+- [x] multi-monitor en pantallas virtuales: barra, sidebar y lanzador por
+  monitor, primario en cualquier posicion, quitar y volver a poner una pantalla
+  (`tools/test-multimonitor.sh`)
+- [ ] multi-monitor en hardware real: enchufar/desenchufar una segunda pantalla y pantalla completa
       (la máquina de referencia usa una sola pantalla: no se puede validar ahí);
 - [v] los discos externos funcionan;
 - [ ] notificaciones y bloqueo de pantalla siguen 100% normales;
