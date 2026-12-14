@@ -12,6 +12,7 @@ on:
       - tools/test-state-persistence.sh
       - tools/test-state-persistence.mjs
       - tools/test-window-list.mjs
+      - tools/test-multimonitor.sh
       - dotfiles/nebula/**
       - bin/nebula-categories
       - .github/workflows/extension.yml
@@ -23,6 +24,7 @@ on:
       - tools/test-state-persistence.sh
       - tools/test-state-persistence.mjs
       - tools/test-window-list.mjs
+      - tools/test-multimonitor.sh
       - dotfiles/nebula/**
       - bin/nebula-categories
       - .github/workflows/extension.yml
@@ -60,6 +62,9 @@ jobs:
 
       - name: tools/test-sidebar-core.sh (Producto 1)
         run: bash tools/test-sidebar-core.sh
+
+      - name: tools/test-multimonitor.sh (dos monitores virtuales)
+        run: bash tools/test-multimonitor.sh
 
       - name: tools/test-extension.sh (flags, meters, dock, barra inferior)
         run: bash tools/test-extension.sh
