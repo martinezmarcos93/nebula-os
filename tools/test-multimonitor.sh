@@ -60,6 +60,7 @@ printf '#!/bin/sh\nexit 0\n' > "$HOME/.local/bin/claude"
 # shellcheck disable=SC2016  # $1 es del script generado
 printf '#!/bin/sh\necho "$1" > "%s/claude-en"\n' "$T" > "$HOME/.local/bin/nebula-claude"
 chmod +x "$HOME/.local/bin/"*
+export PATH="$HOME/.local/bin:$PATH"  # que no gane el nebula-claude instalado en la PC
 
 # pantallas.js PRIMARIO CANTIDAD: aplica la disposicion (metodo 1: temporal).
 cat > "$T/pantallas.js" <<'EOF'
