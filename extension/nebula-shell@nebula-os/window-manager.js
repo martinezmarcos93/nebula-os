@@ -12,6 +12,8 @@
 import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
 
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+
 const WINDOW_TYPES = new Set([
     Meta.WindowType.NORMAL,
     Meta.WindowType.DIALOG,
@@ -30,6 +32,19 @@ function isTaskWindow(window) {
 export function listWindows() {
     const windows = global.display.get_tab_list(Meta.TabList.NORMAL_ALL, null);
     return windows.filter(isTaskWindow);
+}
+
+/**
+ * Las ventanas de un monitor. Una ventana sin monitor conocido (get_monitor()
+ * da -1 mientras se reconfiguran las pantallas) va al primario: nunca puede
+ * quedar fuera de todas las barras.
+ */
+export function listWindowsOnMonitor(monitorIndex) {
+    const {monitors, primaryIndex} = Main.layoutManager;
+    return listWindows().filter(w => {
+        const index = w.get_monitor();
+        return (monitors[index] ? index : primaryIndex) === monitorIndex;
+    });
 }
 
 /** Nombre amigable de una ventana, con fallback al nombre de la aplicacion. */
@@ -149,6 +164,8 @@ export class WindowTracker {
         this._connect(global.display, 'focus-window', () => this._changed());
         this._connect(global.display, 'restacked', () => this._changed());
         this._connect(global.display, 'window-visibility-updated', () => this._changed());
+        // Pasar una ventana de pantalla la cambia de barra.
+        this._connect(global.display, 'window-entered-monitor', () => this._changed());
         this._connect(global.workspace_manager, 'workspace-switched', () => this._changed());
         this._connect(global.workspace_manager, 'notify::n-workspaces', () => this._changed());
 

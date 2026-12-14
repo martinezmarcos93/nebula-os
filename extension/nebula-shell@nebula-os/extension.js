@@ -80,10 +80,12 @@ export default class NebulaShellExtension extends Extension {
 
         const monitors = Main.layoutManager.monitors ?? [];
         const count = Math.max(1, monitors.length);
+        const primary = this._primaryIndex();
         for (let i = 0; i < count; i++) {
-            this._sidebars.push(new NebulaSidebar(this, this._unredirect, i, i === 0));
+            this._sidebars.push(new NebulaSidebar(this, this._unredirect, i, i === primary));
             if (this._settings.get_boolean('enable-bottombar'))
-                this._bottomBars.push(new NebulaBottomBar(i, this.path, this._barAtTop(), this._settings));
+                this._bottomBars.push(new NebulaBottomBar(
+                    i, this.path, this._barAtTop(), this._settings, i === primary));
         }
         this._syncGnomePanel();
         this._syncDesktopIcons();
@@ -150,13 +152,19 @@ export default class NebulaShellExtension extends Extension {
             clearAccent();
     }
 
-    // Primera superficie (monitor primario): atajo para tests y diagnostico.
+    // El monitor primario no siempre es el indice 0 (p. ej. el primario a la
+    // derecha). -1 mientras no hay monitores: se usa la unica superficie.
+    _primaryIndex() {
+        return Math.max(0, Main.layoutManager.primaryIndex ?? 0);
+    }
+
+    // Superficies del monitor primario: atajo para tests y diagnostico.
     get _sidebar() {
-        return this._sidebars?.[0] ?? null;
+        return this._sidebars?.[this._primaryIndex()] ?? null;
     }
 
     get _bottomBar() {
-        return this._bottomBars?.[0] ?? null;
+        return this._bottomBars?.[this._primaryIndex()] ?? null;
     }
 
     disable() {

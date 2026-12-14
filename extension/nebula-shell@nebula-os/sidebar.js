@@ -79,6 +79,7 @@ export class NebulaSidebar {
                 },
                 () => this._sidebar,   // clics en la sidebar no cierran el lanzador
                 unredirect,
+                () => this._monitor(),   // el panel se abre en la pantalla de esta sidebar
             )
             : null;
 
