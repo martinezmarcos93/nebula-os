@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Menú de Archivos: clic derecho > Scripts > Abrir Claude acá.
+# Instalar en ~/.local/share/nautilus/scripts/ (necesita nebula-claude).
+primero="$(head -n 1 <<<"${NAUTILUS_SCRIPT_SELECTED_FILE_PATHS:-}")"
+PATH="$HOME/.local/bin:$PATH" exec nebula-claude "${primero:-$PWD}"

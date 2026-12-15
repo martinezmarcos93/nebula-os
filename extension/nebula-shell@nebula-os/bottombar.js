@@ -12,6 +12,11 @@
 // notificaciones), anclados a esta barra. El boton "meters" despliega el
 // bloque SISTEMA (CPU/RAM/SWAP/GPU/Disco/Red), que solo sondea mientras esta
 // abierto (R-305).
+//
+// Hay una barra por monitor y cada una lista solo las ventanas de su pantalla.
+// La del monitor primario es la completa; las demas no llevan escritorios,
+// now-playing ni apps ancladas (los escritorios virtuales solo cambian el
+// primario: org.gnome.mutter workspaces-only-on-primary).
 
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
@@ -21,7 +26,7 @@ import St from 'gi://St';
 
 import {
     WindowTracker,
-    listWindows,
+    listWindowsOnMonitor,
     toggleTaskWindow,
     windowIcon,
     windowLabel,
@@ -29,6 +34,7 @@ import {
     toggleMaximizeWindow,
     closeWindow,
     moveWindowToWorkspace,
+    moveToNextMonitor,
 } from './window-manager.js';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
@@ -50,13 +56,15 @@ const MPRIS_PLAYER_IFACE = 'org.mpris.MediaPlayer2.Player';
 const PANEL_MENU_REOPEN_GRACE_US = 300 * 1000;
 
 export class NebulaBottomBar {
-    constructor(monitorIndex = 0, extensionPath = null, atTop = false, settings = null) {
+    constructor(monitorIndex = 0, extensionPath = null, atTop = false, settings = null, primary = true, attention = null) {
         this._settings = settings;
         this._meters = null;
         this._metersLogo = null;
         this._metersMenu = null;
         this._metersClosedAt = 0;
         this._monitorIndex = monitorIndex;
+        this._primary = primary;
+        this._attention = attention;   // ClaudeAttention, o null si esta apagado
         this._atTop = atTop;
         this._extensionPath = extensionPath;
         this._signalIds = [];
@@ -76,15 +84,20 @@ export class NebulaBottomBar {
 
         this._build();
         this._place();
-        this._syncWorkspaces();
-        this._syncPinnedApps();
-        this._unwatchPinned = onTaskbarPinnedChanged(() => this._syncPinnedApps());
+        if (primary) {
+            this._syncWorkspaces();
+            this._syncPinnedApps();
+            this._unwatchPinned = onTaskbarPinnedChanged(() => this._syncPinnedApps());
+        }
         this._syncWindows();
         this._windowTracker = new WindowTracker(() => this._syncWindows());
+        this._unwatchClaude = attention?.subscribe(() => this._syncWindows());
         this._startClock();
-        this._initMpris();
-
         this._connect(Main.layoutManager, 'monitors-changed', () => this._place());
+        if (!primary)
+            return;
+
+        this._initMpris();
         const wm = global.workspace_manager;
         this._connect(wm, 'notify::n-workspaces', () => this._syncWorkspaces());
         this._connect(wm, 'workspace-switched', () => this._updateWsActive());
@@ -97,7 +110,7 @@ export class NebulaBottomBar {
             height: BAR_HEIGHT,
         });
 
-        this._wsBox = new St.BoxLayout({style_class: 'nebula-ws'});
+        this._wsBox = new St.BoxLayout({style_class: 'nebula-ws', visible: this._primary});
         this._bar.add_child(this._wsBox);
 
         // Taskbar: una representacion por ventana, no por aplicacion.
@@ -148,7 +161,9 @@ export class NebulaBottomBar {
         const right = new St.BoxLayout({style_class: 'nebula-tray'});
         // Apps ancladas: a la derecha, justo antes del boton de Nebula (bloque
         // SISTEMA), separadas de los escritorios y de la lista de ventanas.
-        this._pinnedBox = new St.BoxLayout({style_class: 'nebula-pinned-apps'});
+        this._pinnedBox = new St.BoxLayout({
+            style_class: 'nebula-pinned-apps', visible: this._primary,
+        });
         right.add_child(this._pinnedBox);
         if (this._settings?.get_boolean('enable-meters'))
             right.add_child(this._buildMetersButton());
@@ -427,7 +442,7 @@ export class NebulaBottomBar {
             return;
         this._windowItems ??= new Map();   // Meta.Window -> {button, icon, label}
 
-        const windows = listWindows();
+        const windows = listWindowsOnMonitor(this._monitorIndex);
         const plan = planWindowList([...this._windowItems.keys()],
             windows.map(w => ({key: w, seq: w.get_stable_sequence?.() ?? 0})));
 
@@ -438,9 +453,10 @@ export class NebulaBottomBar {
         for (const window of plan.add)
             this._windowItems.set(window, this._createWindowButton(window));
 
+        const flagged = this._attention?.flagged();
         plan.order.forEach((window, index) => {
             const item = this._windowItems.get(window);
-            this._updateWindowButton(window, item);
+            this._updateWindowButton(window, item, flagged?.has(window));
             if (this._windowBox.get_child_at_index(index) !== item.button)
                 this._windowBox.set_child_at_index(item.button, index);
         });
@@ -475,6 +491,7 @@ export class NebulaBottomBar {
                 this._suppressWindowClick = false;
                 return;
             }
+            this._attention?.dismiss(window);
             toggleTaskWindow(window);
         });
         button.connect('button-press-event', (_actor, event) => {
@@ -493,7 +510,7 @@ export class NebulaBottomBar {
     }
 
     /** Refresca lo que puede cambiar sin rehacer el boton. */
-    _updateWindowButton(window, {button, icon, label}) {
+    _updateWindowButton(window, {button, icon, label}, attention = false) {
         const text = windowLabel(window);
         if (label.text !== text)
             label.text = text;
@@ -508,6 +525,7 @@ export class NebulaBottomBar {
         };
         setClass('nebula-window-btn-minimized', !!window.minimized);
         setClass('nebula-window-btn-active', !!window.has_focus?.());
+        setClass('nebula-window-btn-attention', !!attention);
     }
 
     // Arrastrar una ventana de la barra hasta el boton de otro escritorio la
@@ -565,6 +583,29 @@ export class NebulaBottomBar {
         });
         menu.addMenuItem(minItem);
 
+        if (Main.layoutManager.monitors.length > 1) {
+            const monitorItem = new PopupMenu.PopupMenuItem('Mover al otro monitor');
+            monitorItem.connect('activate', () => moveToNextMonitor(window));
+            menu.addMenuItem(monitorItem);
+        }
+        if (this._primary)
+            menu.addMenuItem(this._workspaceMenuItem(window));
+
+        menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
+        const closeItem = new PopupMenu.PopupMenuItem('Cerrar ventana');
+        closeItem.connect('activate', () => closeWindow(window));
+        menu.addMenuItem(closeItem);
+
+        menu.connect('open-state-changed', (_menu, isOpen) => {
+            if (!isOpen && this._windowMenu === menu) {
+                menu.destroy();
+                this._windowMenu = null;
+            }
+        });
+        menu.open(BoxPointer.PopupAnimation.FULL);
+    }
+
+    _workspaceMenuItem(window) {
         const workspaceMenu = new PopupMenu.PopupSubMenuMenuItem('Mover a escritorio');
         const wm = global.workspace_manager;
         const current = window.get_workspace?.();
@@ -580,20 +621,7 @@ export class NebulaBottomBar {
             item.connect('activate', () => moveWindowToWorkspace(window, workspace));
             workspaceMenu.menu.addMenuItem(item);
         }
-        menu.addMenuItem(workspaceMenu);
-
-        menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
-        const closeItem = new PopupMenu.PopupMenuItem('Cerrar ventana');
-        closeItem.connect('activate', () => closeWindow(window));
-        menu.addMenuItem(closeItem);
-
-        menu.connect('open-state-changed', (_menu, isOpen) => {
-            if (!isOpen && this._windowMenu === menu) {
-                menu.destroy();
-                this._windowMenu = null;
-            }
-        });
-        menu.open(BoxPointer.PopupAnimation.FULL);
+        return workspaceMenu;
     }
 
     // --- reloj -------------------------------------------------
@@ -756,6 +784,8 @@ export class NebulaBottomBar {
         this._windowItems?.clear();
         this._unwatchPinned?.();
         this._unwatchPinned = null;
+        this._unwatchClaude?.();
+        this._unwatchClaude = null;
         if (this._windowMenu) {
             this._windowMenu.destroy();
             this._windowMenu = null;

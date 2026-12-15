@@ -12,6 +12,9 @@
 import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
 
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import {isAtHome} from './placement.js';
+
 const WINDOW_TYPES = new Set([
     Meta.WindowType.NORMAL,
     Meta.WindowType.DIALOG,
@@ -30,6 +33,19 @@ function isTaskWindow(window) {
 export function listWindows() {
     const windows = global.display.get_tab_list(Meta.TabList.NORMAL_ALL, null);
     return windows.filter(isTaskWindow);
+}
+
+/**
+ * Las ventanas de un monitor. Una ventana sin monitor conocido (get_monitor()
+ * da -1 mientras se reconfiguran las pantallas) va al primario: nunca puede
+ * quedar fuera de todas las barras.
+ */
+export function listWindowsOnMonitor(monitorIndex) {
+    const {monitors, primaryIndex} = Main.layoutManager;
+    return listWindows().filter(w => {
+        const index = w.get_monitor();
+        return (monitors[index] ? index : primaryIndex) === monitorIndex;
+    });
 }
 
 /** Nombre amigable de una ventana, con fallback al nombre de la aplicacion. */
@@ -59,12 +75,24 @@ export function windowIcon(window) {
  * Trae la ventana al escritorio activo si esta en otro. Regla de producto:
  * pedir una ventana desde Nebula la trae adonde esta el usuario; nunca lo
  * lleva a el a otro escritorio. Para ir a otro escritorio estan los botones
- * numerados de la barra.
+ * numerados de la barra. Excepcion: una app con escritorio asignado
+ * (app-workspaces) no se saca de su lugar; ahi si se va a buscarla.
  */
 export function bringToActiveWorkspace(window) {
     const active = global.workspace_manager.get_active_workspace();
-    if (window?.located_on_workspace && !window.located_on_workspace(active))
+    if (!window?.located_on_workspace || window.located_on_workspace(active))
+        return;
+    if (isAtHome(window))
+        window.get_workspace().activate(global.get_current_time());
+    else
         window.change_workspace(active);
+}
+
+/** Pasa la ventana al monitor siguiente (con dos pantallas, a la otra). */
+export function moveToNextMonitor(window) {
+    const count = Main.layoutManager.monitors.length;
+    if (window && count > 1)
+        window.move_to_monitor((window.get_monitor() + 1) % count);
 }
 
 /** Activa una ventana, trayendola al escritorio activo si hace falta. */
@@ -149,6 +177,8 @@ export class WindowTracker {
         this._connect(global.display, 'focus-window', () => this._changed());
         this._connect(global.display, 'restacked', () => this._changed());
         this._connect(global.display, 'window-visibility-updated', () => this._changed());
+        // Pasar una ventana de pantalla la cambia de barra.
+        this._connect(global.display, 'window-entered-monitor', () => this._changed());
         this._connect(global.workspace_manager, 'workspace-switched', () => this._changed());
         this._connect(global.workspace_manager, 'notify::n-workspaces', () => this._changed());
 

@@ -28,7 +28,7 @@ import {flatApps, filterApps, hiddenApps, createDesktopShortcut} from './model.j
 import {runWithConfirmation} from './system-actions.js';
 import {debug} from './debug.js';
 import {isFavorite, toggleFavorite, setHidden, setCategoryOverride, categoryOverride, isTaskbarPinned, toggleTaskbarPinned, displayName, setDisplayName, moveApp, moveAppTo} from './state.js';
-import {buildModel, launchEntry} from './model.js';
+import {buildModel, launchEntry, openUri} from './model.js';
 import {searchFiles} from './file-search.js';
 
 const PANEL_WIDTH = 380;
@@ -77,7 +77,7 @@ function safeActions(query) {
 }
 
 export class NebulaLauncher {
-    constructor(extension, leftInset, onClose, getGuardActor, unredirect) {
+    constructor(extension, leftInset, onClose, getGuardActor, unredirect, getMonitor) {
         this._ext = extension;
         this._leftInset = leftInset;
         this._onClose = onClose ?? (() => {});
@@ -85,6 +85,9 @@ export class NebulaLauncher {
         // asi cambiar de categoria no lo cierra-y-reabre con parpadeo.
         this._getGuardActor = getGuardActor ?? (() => null);
         this._unredirect = unredirect;
+        // Monitor de la sidebar duena: el panel se abre en esa pantalla, no
+        // siempre en la primaria.
+        this._getMonitor = getMonitor ?? (() => null);
         this._unredirectSignalId = 0;
         this._signalIds = [];
         this._model = [];
@@ -426,7 +429,8 @@ export class NebulaLauncher {
 
     _monitor() {
         const lm = Main.layoutManager;
-        return lm.primaryMonitor ?? lm.monitors?.[lm.primaryIndex] ?? lm.monitors?.[0] ?? null;
+        return this._getMonitor() ?? lm.primaryMonitor ?? lm.monitors?.[lm.primaryIndex] ??
+            lm.monitors?.[0] ?? null;
     }
 
     _relayout() {
@@ -434,8 +438,7 @@ export class NebulaLauncher {
         // Un primaryMonitor null (reconfiguracion de pantallas al minimizar todo
         // o al arrancar el grabador) dejaba el panel clavado en (0,0), tapado
         // por la sidebar -> "el submenu no aparece".
-        const lm = Main.layoutManager;
-        const m = lm.primaryMonitor ?? lm.monitors?.[lm.primaryIndex] ?? lm.monitors?.[0] ?? null;
+        const m = this._monitor();
         const mx = m?.x ?? 0;
         const my = m?.y ?? 0;
         const mh = m?.height ?? 720;
@@ -487,13 +490,8 @@ export class NebulaLauncher {
     }
 
     _openUri(uri) {
-        if (!uri)
-            return;
-        try {
-            Gio.AppInfo.launch_default_for_uri(uri, global.create_app_launch_context(0, -1));
-        } catch (e) {
-            console.error(`Nebula Shell: no se pudo abrir ${uri}: ${e}`);
-        }
+        if (uri)
+            openUri(uri);
     }
 
     _openHiddenAppsMenu(source) {

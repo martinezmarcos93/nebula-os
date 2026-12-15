@@ -84,12 +84,33 @@ Hace:
   abre, clic derecho ofrece abrir / mover a escritorio / papelera. La capa vive
   en el fondo del Shell, bajo las ventanas y sin struts (BUG-33). **Reemplaza a
   DING**: con los dos activos se ven duplicados, así que `bin/nebula-escritorios
-  on|off|status` los cambia juntos (solo reactiva DING si lo apagó él). Solo
-  monitor primario. Mientras Mutter anima el cambio de escritorio los iconos no
+  on|off|status` los cambia juntos (solo reactiva DING si lo apagó él). Con dos
+  pantallas, la secundaria tiene un conjunto fijo en
+  `~/.local/share/nebula/escritorios/lateral` que no cambia de escritorio; los
+  iconos se arrastran de una pantalla a la otra. «Pegar como acceso directo»
+  (clic derecho en el fondo) deja un enlace a lo copiado y, con `nebula-claude`
+  instalado, las carpetas ofrecen «Abrir Claude acá». Mientras Mutter anima el cambio de escritorio los iconos no
   se ven y aparecen con un fundido al terminar. La **Carpeta personal** es un
   icono virtual (no un archivo): aparece en los cuatro escritorios, abre siempre
   `$HOME`, se acomoda en la grilla como cualquier otro y no se puede mover a otro
   escritorio ni mandar a la papelera (DING lo mostraba con `show-home`).
+- **Cada app en su pantalla** (`placement.js`): `secondary-apps` y
+  `primary-apps` fijan el monitor donde se abre una app y `app-workspaces` su
+  escritorio, por categoría del `.desktop`, id o clase de ventana. Vacías por
+  defecto. Las carpetas se abren en la pantalla donde se piden. Solo actúa al
+  abrirse la ventana: si después la movés, queda donde la dejaste. Ejemplo:
+
+  ```sh
+  gsettings set org.gnome.shell.extensions.nebula-shell secondary-apps "['TerminalEmulator']"
+  gsettings set org.gnome.shell.extensions.nebula-shell primary-apps "['WebBrowser', 'Game']"
+  gsettings set org.gnome.shell.extensions.nebula-shell app-workspaces "['WebBrowser:1', 'Game:2']"
+  ```
+
+  (con `--schemadir` apuntando a la carpeta `schemas/` de la extensión instalada)
+- **Aviso de Claude** (`claude-attention.js`, clave `claude-attention`): resalta
+  en la barra la terminal donde Claude Code terminó o espera una respuesta. Solo
+  lee `~/.claude/sessions/<pid>.json`, un formato interno de Claude Code que
+  puede cambiar: si cambia, deja de resaltar y nada más.
 - **Acento violeta del Shell** (`accent.js`, clave `violet-accent`): carga la
   variante `Yaru-purple` del tema de GNOME Shell en lugar del naranja de Ubuntu
   (interruptores, deslizadores, Quick Settings, calendario, dock). No toca el
@@ -282,7 +303,10 @@ Aspecto y convivencia con GNOME:
 - [ ] teclado: clic en un icono y Supr lo manda a la papelera, F2 lo renombra, flechas y Ctrl+A cambian la seleccion, Ctrl+C/Ctrl+V copia entre escritorios, y con una ventana con foco nada de esto la molesta; clic derecho en el fondo abre el menu con Carpeta nueva;
 - [ ] la Carpeta personal aparece en los 4 escritorios, abre `$HOME` con doble clic, su clic derecho solo ofrece Abrir y arrastrarla al botón de otro escritorio la deja en su lugar;
 - [ ] arrastrar una app del lanzador para reordenarla, y "Mover a categoría" con el panel al costado (probado en el Shell headless, falta a mano real);
-- [ ] multi-monitor: enchufar/desenchufar una segunda pantalla y pantalla completa
+- [x] multi-monitor en pantallas virtuales: barra, sidebar y lanzador por
+  monitor, primario en cualquier posicion, quitar y volver a poner una pantalla
+  (`tools/test-multimonitor.sh`)
+- [ ] multi-monitor en hardware real: enchufar/desenchufar una segunda pantalla y pantalla completa
       (la máquina de referencia usa una sola pantalla: no se puede validar ahí);
 - [v] los discos externos funcionan;
 - [ ] notificaciones y bloqueo de pantalla siguen 100% normales;

@@ -8,6 +8,8 @@
 //                   desplegable desde la barra de Nebula
 //   bottombar.js  - la barra de Nebula, arriba o al pie (escritorios, taskbar, MPRIS,
 //                   menu de sistema y calendario de GNOME)
+//   placement.js  - cada ventana nueva en su pantalla y escritorio
+//   claude-attention.js - resalta la terminal donde Claude Code espera
 //   accent.js     - acento violeta del propio Shell (variante Yaru-purple)
 //   model.js      - categorias + apps desde categories.json
 //
@@ -27,6 +29,8 @@ import {setDebug} from './debug.js';
 import {moveDockAway, restoreDock} from './dock.js';
 import {applyAccent, clearAccent} from './accent.js';
 import {NebulaDesktopIcons} from './desktop-icons.js';
+import {WindowPlacement, secondaryIndex} from './placement.js';
+import {ClaudeAttention} from './claude-attention.js';
 import St from 'gi://St';
 
 export default class NebulaShellExtension extends Extension {
@@ -45,6 +49,10 @@ export default class NebulaShellExtension extends Extension {
             this._settings.connect('changed::style-top-panel', () => this._syncPanelStyle()),
             this._settings.connect('changed::violet-accent', () => this._syncAccent()),
             this._settings.connect('changed::workspace-icons', () => this._syncDesktopIcons()),
+            this._settings.connect('changed::claude-attention', () => {
+                this._syncClaude();
+                this._rebuildSurfaces();
+            }),
             ...['enable-launcher', 'enable-meters', 'enable-bottombar', 'bar-position', 'disk-path'].map(key =>
                 this._settings.connect(`changed::${key}`, () => {
                     if (!this._enabled)
@@ -69,7 +77,14 @@ export default class NebulaShellExtension extends Extension {
             });
         });
         this._enabled = true;
+        this._placement = new WindowPlacement(this._settings);
+        this._syncClaude();
         this._rebuildSurfaces();
+    }
+
+    _syncClaude() {
+        this._claude?.destroy();
+        this._claude = this._settings.get_boolean('claude-attention') ? new ClaudeAttention() : null;
     }
 
     _rebuildSurfaces() {
@@ -80,10 +95,12 @@ export default class NebulaShellExtension extends Extension {
 
         const monitors = Main.layoutManager.monitors ?? [];
         const count = Math.max(1, monitors.length);
+        const primary = this._primaryIndex();
         for (let i = 0; i < count; i++) {
-            this._sidebars.push(new NebulaSidebar(this, this._unredirect, i, i === 0));
+            this._sidebars.push(new NebulaSidebar(this, this._unredirect, i, i === primary));
             if (this._settings.get_boolean('enable-bottombar'))
-                this._bottomBars.push(new NebulaBottomBar(i, this.path, this._barAtTop(), this._settings));
+                this._bottomBars.push(new NebulaBottomBar(
+                    i, this.path, this._barAtTop(), this._settings, i === primary, this._claude));
         }
         this._syncGnomePanel();
         this._syncDesktopIcons();
@@ -93,10 +110,23 @@ export default class NebulaShellExtension extends Extension {
     // recrean junto con las superficies porque necesitan las barras para
     // saber sobre que boton de escritorio se suelta un icono.
     _syncDesktopIcons() {
+        this._dropDesktopIcons();
+        if (!this._enabled || !this._settings?.get_boolean('workspace-icons'))
+            return;
+        const bars = () => this._bottomBars ?? [];
+        const layers = () => [this._desktopIcons, this._sideIcons].filter(Boolean);
+        this._desktopIcons = new NebulaDesktopIcons(bars, layers);
+        // La otra pantalla no cambia de escritorio: un solo conjunto fijo.
+        const side = secondaryIndex();
+        if (side >= 0)
+            this._sideIcons = new NebulaDesktopIcons(bars, layers, side);
+    }
+
+    _dropDesktopIcons() {
         this._desktopIcons?.destroy();
         this._desktopIcons = null;
-        if (this._enabled && this._settings?.get_boolean('workspace-icons'))
-            this._desktopIcons = new NebulaDesktopIcons(() => this._bottomBars ?? []);
+        this._sideIcons?.destroy();
+        this._sideIcons = null;
     }
 
     _barAtTop() {
@@ -150,13 +180,19 @@ export default class NebulaShellExtension extends Extension {
             clearAccent();
     }
 
-    // Primera superficie (monitor primario): atajo para tests y diagnostico.
+    // El monitor primario no siempre es el indice 0 (p. ej. el primario a la
+    // derecha). -1 mientras no hay monitores: se usa la unica superficie.
+    _primaryIndex() {
+        return Math.max(0, Main.layoutManager.primaryIndex ?? 0);
+    }
+
+    // Superficies del monitor primario: atajo para tests y diagnostico.
     get _sidebar() {
-        return this._sidebars?.[0] ?? null;
+        return this._sidebars?.[this._primaryIndex()] ?? null;
     }
 
     get _bottomBar() {
-        return this._bottomBars?.[0] ?? null;
+        return this._bottomBars?.[this._primaryIndex()] ?? null;
     }
 
     disable() {
@@ -176,12 +212,15 @@ export default class NebulaShellExtension extends Extension {
             Main.layoutManager.disconnect(this._monitorSignalId);
             this._monitorSignalId = 0;
         }
-        this._desktopIcons?.destroy();
-        this._desktopIcons = null;
+        this._placement?.destroy();
+        this._placement = null;
+        this._dropDesktopIcons();
         this._sidebars?.forEach(s => s.destroy());
         this._bottomBars?.forEach(b => b.destroy());
         this._sidebars = [];
         this._bottomBars = [];
+        this._claude?.destroy();
+        this._claude = null;
         // Red de seguridad: si algun track()/untrack() quedo desbalanceado, no
         // dejar el unredirect de mutter inhibido para el resto de la sesion.
         this._unredirect?.releaseAll();

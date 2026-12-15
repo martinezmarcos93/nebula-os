@@ -53,7 +53,7 @@ done
 help_home="$(mktemp -d)"
 for b in nebula-gpu-stat nebula-screenrecord nebula-screenshot nebula-powermenu nebula-edge-sidebar nebula-rescue \
          nebula-window-switcher nebula-gen-panel nebula-sync nebula-taskbar \
-         nebula-ai-chat nebula-escritorios nebula-focus-mode nebula-game-mode nebula-resource-hud \
+         nebula-ai-chat nebula-claude nebula-escritorios nebula-focus-mode nebula-game-mode nebula-resource-hud \
          nebula-sidebar nebula-streaming-profile \
          ../extras/nebula-mount-datos; do
     s="$REPO/bin/$b"
